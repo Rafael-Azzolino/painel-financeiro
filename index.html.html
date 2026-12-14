@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.1</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.2</span></h1>
   <span class="who" id="who"></span>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
 </header>
@@ -1073,7 +1073,7 @@ async function deriveFromPrevYear(Y){
   }));
   let accFormula = 0;
   if (dec && dec.accRow) accFormula = `='Controle ${Y-1}'!${colStr(dec.c + 3)}${dec.accRow}`;
-  else if (hasLanc(Y-1)) accFormula = `='Resumo ${Y-1}'!H19`;
+  else if (hasLanc(Y-1)) accFormula = `='Resumo ${Y-1}'!${RESUMO_ACC_COL()}19`;
   return { fixas, carry: carry.filter(c => c.y === Y), accFormula };
 }
 
@@ -1132,56 +1132,7 @@ async function prepareYear(Y, opts, progress){
     for (const [c, w] of [['A',70],['B',170],['C',95],['D',80],['E',50],['F',55],['G',90],['H',40],['I',50],['J',80]]) await styleRange(ws, `${c}1`, { width: w });
   }
   // 3) Resumo AAAA
-  if (!sheetByName(`Resumo ${Y}`)){
-    progress(`Criando Resumo ${Y}…`);
-    const { ws } = await addSheet(`Resumo ${Y}`);
-    const T = `Lanc${Y}`, V = `${T}[Valor]`, M = `${T}[Mês]`, O = `${T}[Onde]`, P = `${T}[Pago]`, C = `${T}[Categoria]`;
-    await putRange(ws, 'B2:B3', { values: [[`Resumo ${Y}`], [`Tudo calculado a partir de ${lancSheetName(Y)} — não digite nesta aba.`]] });
-    await putRange(ws, 'B5:E5', { formulas: [[`Saldo inicial (acumulado de ${Y-1})`, '', der.accFormula, '']] });
-    const head = ['Mês','Receitas','Saídas da conta', ...CONFIG.cards.map(c => `Fatura ${c}`), 'Saldo do mês','Acumulado','Falta pagar','Itens em aberto'];
-    const nc = head.length;                                   // B..
-    const colL = k => colStr(2 + k);                          // k=0 -> B
-    const iSaldo = 3 + CONFIG.cards.length, iAcc = iSaldo + 1, iFalta = iAcc + 1, iItens = iFalta + 1;
-    const rowsF = [head];
-    for (let k = 0; k < 12; k++){
-      const r = 8 + k, a = `$B${r}`;
-      const row = [ymSerial(Y, k), `=SUMIFS(${V},${M},${a},${O},"Conta",${V},">0")`, `=SUMIFS(${V},${M},${a},${O},"Conta",${V},"<0")`];
-      CONFIG.cards.forEach(c => row.push(`=SUMIFS(${V},${M},${a},${O},"${c}")`));
-      row.push(`=SUM(${colL(1)}${r}:${colL(iSaldo-1)}${r})`);
-      row.push(k === 0 ? `=$D$5+${colL(iSaldo)}${r}` : `=${colL(iAcc)}${r-1}+${colL(iSaldo)}${r}`);
-      row.push(`=-SUMIFS(${V},${M},${a},${P},"Não",${V},"<0")`);
-      row.push(`=COUNTIFS(${M},${a},${P},"Não")`);
-      rowsF.push(row);
-    }
-    const tot = ['Total do ano'];
-    for (let k = 1; k < nc; k++) tot.push(k === iAcc ? `=${colL(iAcc)}19` : `=SUM(${colL(k)}8:${colL(k)}19)`);
-    rowsF.push(tot);
-    const lastC = colL(nc - 1);
-    await putRange(ws, `B7:${lastC}20`, { formulas: rowsF });
-    await putRange(ws, 'B8:B19', { numberFormat: grid(12, 1, 'mmmm') });
-    await putRange(ws, `C8:${colL(iFalta)}20`, { numberFormat: grid(13, iFalta, BRL_FMT) });
-    await putRange(ws, 'D5', { numberFormat: [[BRL_FMT]] });
-    // categorias x mês
-    const cats = CATS_NEW.filter(c => c !== 'Receita');
-    const ch = [['Categoria', ...Array.from({length:12}, (_,k) => ymSerial(Y, k)), 'Ano']];
-    cats.forEach((cat, j) => { const r = 24 + j;
-      ch.push([cat, ...Array.from({length:12}, (_,k) => `=-SUMIFS(${V},${M},${colStr(3+k)}$23,${C},$B${r},${V},"<0")`), `=SUM(C${r}:N${r})`]); });
-    await putRange(ws, 'B22', { values: [['Saídas por categoria (conta + cartões)']] });
-    await putRange(ws, `B23:O${23 + cats.length}`, { formulas: ch });
-    await putRange(ws, 'C23:N23', { numberFormat: grid(1, 12, 'mmm') });
-    await putRange(ws, `C24:O${23 + cats.length}`, { numberFormat: grid(cats.length, 13, '#,##0;-#,##0;"-"') });
-    // aparência
-    await styleRange(ws, 'B2', { bold: true, size: 16, color: '#14213D' });
-    await styleRange(ws, 'B3', { italic: true, color: '#7A8291' });
-    await styleRange(ws, 'B5:D5', { bold: true });
-    await styleRange(ws, `B7:${lastC}7`, { fill: '#14213D', color: '#FFFFFF', bold: true, wrap: true, align: 'Center' });
-    await styleRange(ws, `B20:${lastC}20`, { fill: '#E8EEFC', bold: true });
-    await styleRange(ws, 'B22', { bold: true, size: 12, color: '#14213D' });
-    await styleRange(ws, 'B23:O23', { fill: '#14213D', color: '#FFFFFF', bold: true, align: 'Center' });
-    await styleRange(ws, 'A1', { width: 10 }); await styleRange(ws, 'B1', { width: 150 });
-    for (let k = 1; k < nc; k++) await styleRange(ws, `${colL(k)}1`, { width: 90 });
-    for (let k = nc; k <= 13; k++) await styleRange(ws, `${colStr(2 + k)}1`, { width: 60 });
-  }
+  if (!sheetByName(`Resumo ${Y}`)){ progress(`Criando Resumo ${Y}…`); await buildResumo(Y, der.accFormula); }
   // 4) Ocultar abas escolhidas e colocar as novas na frente
   progress('Organizando as abas…');
   for (const name of opts.hide){ const ws = sheetByName(name); if (ws) await graph(wsPath(ws), { method:'PATCH', body:{ visibility: 'Hidden' } }); }
@@ -1189,6 +1140,105 @@ async function prepareYear(Y, opts, progress){
   for (let k = order.length - 1; k >= 0; k--){ const ws = sheetByName(order[k]); if (ws) await graph(wsPath(ws), { method:'PATCH', body:{ position: 0 } }); }
   await refreshSheets();
   state.cache = {}; state.fixas = null;
+}
+
+
+/* Resumo do ano — layout: Mês | Falta pagar | Itens em aberto | Receitas | Saídas | Faturas… | Saldo do mês | Acumulado */
+const FMT_SIGNED = '[Blue]_-"R$"\\ * #,##0.00_-;[Red]\\-"R$"\\ * #,##0.00_-;_-"R$"\\ * "-"??_-;_-@_-';  // azul se +, vermelho se −
+const FMT_RED_INT = '[Red]#,##0;[Red]-#,##0;"-"';
+const C_BLUE = '#1D4ED8', C_RED = '#B42318', C_AMBER = '#B54708', C_NAVY = '#14213D', C_SOFT = '#E8EEFC';
+const RESUMO_ACC_COL = () => colStr(2 + 6 + CONFIG.cards.length);   // coluna do Acumulado
+async function buildResumo(Y, accFormula){
+  const { ws } = await addSheet(`Resumo ${Y}`);
+  const T = `Lanc${Y}`, V = `${T}[Valor]`, M = `${T}[Mês]`, O = `${T}[Onde]`, P = `${T}[Pago]`, C = `${T}[Categoria]`;
+  const nCards = CONFIG.cards.length;
+  const head = ['Mês', 'Falta pagar', 'Itens em aberto', 'Receitas', 'Saídas da conta', ...CONFIG.cards.map(c => `Fatura ${c}`), 'Saldo do mês', 'Acumulado'];
+  const nc = head.length, colL = k => colStr(2 + k);           // k=0 -> B
+  const iRec = 3, iSai = 4, iCard0 = 5, iSaldo = 5 + nCards, iAcc = iSaldo + 1;
+  const lastC = colL(nc - 1);
+
+  await putRange(ws, 'B2:B3', { values: [[`Resumo ${Y}`], [`Tudo calculado a partir de ${lancSheetName(Y)} — não digite nesta aba.`]] });
+  await putRange(ws, 'B5:D5', { formulas: [[`Saldo inicial (acumulado de ${Y-1})`, '', accFormula || 0]] });
+  await putRange(ws, 'F5', { values: [['Azul = entradas / saldo positivo   ·   Vermelho = saídas / saldo negativo   ·   Laranja = ainda falta pagar']] });
+
+  const rowsF = [head];
+  for (let k = 0; k < 12; k++){
+    const r = 8 + k, a = `$B${r}`;
+    const row = [ymSerial(Y, k),
+      `=-SUMIFS(${V},${M},${a},${P},"Não",${V},"<0")`,
+      `=COUNTIFS(${M},${a},${P},"Não")`,
+      `=SUMIFS(${V},${M},${a},${O},"Conta",${V},">0")`,
+      `=SUMIFS(${V},${M},${a},${O},"Conta",${V},"<0")`];
+    CONFIG.cards.forEach(c => row.push(`=SUMIFS(${V},${M},${a},${O},"${c}")`));
+    row.push(`=SUM(${colL(iRec)}${r}:${colL(iSaldo-1)}${r})`);
+    row.push(k === 0 ? `=$D$5+${colL(iSaldo)}${r}` : `=${colL(iAcc)}${r-1}+${colL(iSaldo)}${r}`);
+    rowsF.push(row);
+  }
+  const tot = ['Total do ano'];
+  for (let k = 1; k < nc; k++) tot.push(k === iAcc ? `=${colL(iAcc)}19` : `=SUM(${colL(k)}8:${colL(k)}19)`);
+  rowsF.push(tot);
+  await putRange(ws, `B7:${lastC}20`, { formulas: rowsF });
+
+  // formatos de número (as cores de saldo/acumulado vêm do próprio formato: azul se positivo, vermelho se negativo)
+  await putRange(ws, 'B8:B19', { numberFormat: grid(12, 1, 'mmmm') });
+  await putRange(ws, 'C8:C20', { numberFormat: grid(13, 1, BRL_FMT) });
+  await putRange(ws, 'D8:D20', { numberFormat: grid(13, 1, '0;-0;"-"') });
+  await putRange(ws, `${colL(iRec)}8:${lastC}20`, { numberFormat: grid(13, nc - iRec, FMT_SIGNED) });
+  await putRange(ws, 'D5', { numberFormat: [[FMT_SIGNED]] });
+
+  // cabeçalhos coloridos por grupo
+  await styleRange(ws, `B7:${lastC}7`, { color: '#FFFFFF', bold: true, wrap: true, align: 'Center' });
+  await styleRange(ws, 'B7', { fill: C_NAVY });
+  await styleRange(ws, 'C7:D7', { fill: C_AMBER });
+  await styleRange(ws, `${colL(iRec)}7`, { fill: C_BLUE });
+  await styleRange(ws, `${colL(iSai)}7:${colL(iSaldo-1)}7`, { fill: C_RED });
+  await styleRange(ws, `${colL(iSaldo)}7:${lastC}7`, { fill: C_NAVY });
+  // corpo
+  await styleRange(ws, 'C8:D20', { color: C_AMBER, bold: true });
+  await styleRange(ws, `${colL(iAcc)}8:${colL(iAcc)}20`, { fill: C_SOFT, bold: true });
+  await styleRange(ws, `B20:${lastC}20`, { fill: C_SOFT, bold: true });
+  await styleRange(ws, 'B2', { bold: true, size: 16, color: C_NAVY });
+  await styleRange(ws, 'B3', { italic: true, color: '#7A8291' });
+  await styleRange(ws, 'B5:D5', { bold: true });
+  await styleRange(ws, 'F5', { italic: true, color: '#7A8291' });
+
+  // saídas por categoria x mês (tudo em vermelho)
+  const cats = CATS_NEW.filter(c => c !== 'Receita');
+  const ch = [['Categoria', ...Array.from({length:12}, (_,k) => ymSerial(Y, k)), 'Ano']];
+  cats.forEach((cat, j) => { const r = 24 + j;
+    ch.push([cat, ...Array.from({length:12}, (_,k) => `=-SUMIFS(${V},${M},${colStr(3+k)}$23,${C},$B${r},${V},"<0")`), `=SUM(C${r}:N${r})`]); });
+  const lastCat = 23 + cats.length;
+  await putRange(ws, 'B22', { values: [['Saídas por categoria (conta + cartões)']] });
+  await putRange(ws, `B23:O${lastCat}`, { formulas: ch });
+  await putRange(ws, 'C23:N23', { numberFormat: grid(1, 12, 'mmm') });
+  await putRange(ws, `C24:O${lastCat}`, { numberFormat: grid(cats.length, 13, FMT_RED_INT) });
+  await styleRange(ws, 'B22', { bold: true, size: 12, color: C_RED });
+  await styleRange(ws, 'B23:O23', { fill: C_RED, color: '#FFFFFF', bold: true, align: 'Center' });
+  await styleRange(ws, `O24:O${lastCat}`, { bold: true, fill: C_SOFT });
+
+  // larguras
+  await styleRange(ws, 'A1', { width: 10 }); await styleRange(ws, 'B1', { width: 150 });
+  for (let k = 1; k < nc; k++) await styleRange(ws, `${colL(k)}1`, { width: 95 });
+  for (let k = nc; k <= 13; k++) await styleRange(ws, `${colStr(2 + k)}1`, { width: 60 });
+  return ws;
+}
+
+/* Recria só a aba Resumo AAAA no layout atual (os lançamentos não são tocados) */
+async function rebuildResumo(Y, progress){
+  const old = sheetByName(`Resumo ${Y}`);
+  let acc = 0;
+  if (old){
+    progress('Lendo o saldo inicial…');
+    try { const c = await graph(`${wsPath(old)}/range(address='D5')?$select=formulas,values`); acc = c.formulas[0][0] !== '' ? c.formulas[0][0] : 0; } catch(_){}
+    progress(`Removendo o Resumo ${Y} antigo…`);
+    await graph(wsPath(old), { method:'DELETE' });
+    state.sheets = state.sheets.filter(s => s !== old);
+  }
+  progress(`Criando o novo Resumo ${Y}…`);
+  const ws = await buildResumo(Y, acc);
+  await graph(wsPath(ws), { method:'PATCH', body:{ position: 0 } });
+  await refreshSheets();
+  state.cache = {};
 }
 
 async function refreshSheets(){
@@ -1271,9 +1321,18 @@ function showSettings(){
       <p class="muted">Abas: ${esc(state.sheets.map(s => s.name + (s.visibility && s.visibility !== 'Visible' ? ' (oculta)' : '')).join(', '))}</p>
       <p class="muted">Até 2026 o painel grava nas abas <strong>Controle AAAA</strong> e <strong>Cartões AAAA</strong>. A partir do ano preparado no formato novo, grava em <strong>Lançamentos AAAA</strong>, com as contas fixas vindo da aba <strong>Contas Fixas</strong>.</p>
       ${toPrep.map(Y => `<button class="btn block" data-prep="${Y}" style="margin-bottom:8px">Preparar ${Y}</button>`).join('')}
+      ${[y, next].filter(Y => sheetByName(`Resumo ${Y}`)).map(Y => `<button class="btn ghost block" data-rebuild="${Y}" style="margin-bottom:8px">Atualizar layout do Resumo ${Y}</button>`).join('')}
       <div class="row-actions"><button class="btn ghost" id="sFile">Trocar planilha</button><button class="btn ghost" id="sBack">Voltar</button><button class="btn ghost" id="sOut">Sair da conta</button></div>
     </div>`;
   document.querySelectorAll('[data-prep]').forEach(b => b.onclick = () => showPrepare(+b.dataset.prep));
+  document.querySelectorAll('[data-rebuild]').forEach(b => b.onclick = async () => {
+    const Y = +b.dataset.rebuild;
+    if (!confirm(`Recriar a aba Resumo ${Y} com o layout novo (cores e Acumulado no fim)? Os lançamentos não são alterados.`)) return;
+    const box = b.parentElement;
+    const progress = msg => { b.disabled = true; b.innerHTML = `<div class="spinner"></div> ${esc(msg)}`; };
+    try { await rebuildResumo(Y, progress); toast(`Resumo ${Y} atualizado ✓`); showSettings(); }
+    catch(e){ if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.'); toast('Não consegui atualizar: ' + e.message, true); showSettings(); }
+  });
   $('#sFile').onclick = () => { $('#btnSettings').classList.remove('hidden'); showFilePicker(); };
   $('#sBack').onclick = () => renderMain();
   $('#sOut').onclick = logout;
