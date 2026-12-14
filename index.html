@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.7</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.8</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -933,14 +933,27 @@ async function renderSummaryNew(){
     uf.disabled = true; uf.innerHTML = '<div class="spinner"></div> Removendo…';
     try {
       const d2 = await loadLanc(y, true);
-      const rows = d2.items.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).map(i => i.r).sort((a,b) => b - a);
-      // apaga de baixo para cima, juntando linhas seguidas num só bloco
+      const targets = d2.items.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).sort((a,b) => b.r - a.r);
+      const rows = targets.map(i => i.r);
+      // apaga de baixo para cima, juntando linhas seguidas num só bloco (linhas inteiras da planilha)
       const runs = [];
       rows.forEach(r => { const last = runs[runs.length-1]; if (last && last.top === r + 1) last.top = r; else runs.push({ top: r, bottom: r }); });
-      const c1 = colStr(d2.c0), c2 = colStr(d2.c0 + d2.ncols - 1);
-      for (const run of runs){
-        uf.innerHTML = `<div class="spinner"></div> Removendo… (${runs.indexOf(run)+1}/${runs.length})`;
-        await graph(`${wsPath(d2.ws)}/range(address='${c1}${run.top}:${c2}${run.bottom}')/delete`, { method:'POST', body:{ shift: 'Up' } });
+      let done = 0;
+      try {
+        for (const run of runs){
+          uf.innerHTML = `<div class="spinner"></div> Removendo… (${runs.indexOf(run)+1}/${runs.length})`;
+          await graph(`${wsPath(d2.ws)}/range(address='${run.top}:${run.bottom}')/delete`, { method:'POST', body:{ shift: 'Up' } });
+          done++;
+        }
+      } catch(err){
+        // plano B: remove linha a linha pela tabela (mais lento), relendo o que sobrou
+        const d3 = await loadLanc(y, true);
+        const rest = d3.items.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).sort((a,b) => b.i - a.i);
+        let k = 0;
+        for (const it of rest){
+          uf.innerHTML = `<div class="spinner"></div> Removendo linha a linha… ${++k}/${rest.length}`;
+          await graph(`${wb()}/tables/${d3.tname}/rows/itemAt(index=${it.i})`, { method:'DELETE' });
+        }
       }
       await loadLanc(y, true);
       toast(`${rows.length} lançamento(s) removido(s) ✓`);
