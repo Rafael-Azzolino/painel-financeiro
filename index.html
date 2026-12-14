@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.4</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.5</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -798,6 +798,9 @@ async function renderSummaryNew(){
   const fixasPend = (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= mk))
     .filter(f => !mine.some(i => norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde)));
   const nAbertas = aPagarConta.length + faturasAbertas.length;
+  let futPend = 0;
+  for (let mm = m; mm <= 11; mm++) futPend += (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= ymKey(y, mm)))
+    .filter(f => !all.some(i => i.y === y && i.m === mm && norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde))).length;
 
   view.innerHTML = monthNav(y, m) + `
     <div class="tiles">
@@ -806,9 +809,10 @@ async function renderSummaryNew(){
       <div class="tile"><div class="k">Falta pagar</div><div class="v" style="color:${faltaPagar>0?'var(--bad)':'var(--good)'}">${fmtBRL(faltaPagar)}</div><div class="d">${nAbertas ? nAbertas + ' em aberto' : 'tudo pago'}</div></div>
       <div class="tile"><div class="k">Saldo do mês</div><div class="v" style="color:${saldoMes>=0?'var(--good)':'var(--bad)'}">${fmtBRL(saldoMes)}</div><div class="d">acumulado: ${fmtBRL(acumulado)}</div></div>
     </div>
-    ${fixasPend.length ? `<div class="card"><h2>Contas fixas de ${MESES[m]}</h2>
-      <p class="muted">${fixasPend.length} conta(s) fixa(s) ainda não foram geradas neste mês: ${esc(fixasPend.slice(0,6).map(f => f.desc).join(', '))}${fixasPend.length > 6 ? '…' : ''}</p>
-      <button class="btn block" id="btnGenFixas">Gerar contas fixas de ${MESES[m]}</button></div>` : ''}
+    ${futPend ? `<div class="card"><h2>Contas fixas</h2>
+      <p class="muted">${fixasPend.length ? `${fixasPend.length} conta(s) fixa(s) ainda não foram geradas em ${MESES[m]}: ${esc(fixasPend.slice(0,6).map(f => f.desc).join(', '))}${fixasPend.length > 6 ? '…' : ''}.` : `${MESES[m]} já está completo.`} De ${MESES[m]} a dezembro faltam ${futPend} lançamento(s).</p>
+      ${fixasPend.length ? `<button class="btn block" id="btnGenFixas">Gerar contas fixas de ${MESES[m]}</button>` : ''}
+      ${m < 11 ? `<button class="btn ghost block" id="btnGenAno" style="margin-top:8px">Gerar de ${MESES[m]} até dezembro</button>` : ''}</div>` : ''}
     <div class="card">
       <div class="cardhead"><h2>A pagar${nAbertas ? `<span class="pill">${nAbertas}</span>` : ''}</h2>
         ${aPagarConta.length > 1 ? `<button class="linkbtn" id="payAll">Marcar contas como pagas</button>` : ''}</div>
@@ -895,6 +899,24 @@ async function renderSummaryNew(){
       await loadLanc(y, true);
       toast(`${ok} conta(s) marcadas como pagas ✓`);
     } catch(e){ fail(e); }
+    renderSummary();
+  };
+
+  // fixas que ainda faltam num mês (respeita Ativa e Até; não duplica o que já existe no mês)
+  const pendingFor = mm => (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= ymKey(y, mm)))
+    .filter(f => !all.some(i => i.y === y && i.m === mm && norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde)));
+  const fixaObj = (f, mm) => norm(f.onde) === 'conta'
+    ? { data: ymSerial(y, mm, Math.min(f.dia || 1, daysIn(y, mm))), desc: f.desc, cat: f.cat, onde: 'Conta', val: f.val, pago: 'Não', origem: 'Fixa' }
+    : { data: '', desc: f.desc, cat: f.cat, onde: f.onde, parc: '', fatura: ymSerial(y, mm), val: f.val, pago: 'Não', origem: 'Fixa' };
+  const ga = $('#btnGenAno');
+  if (ga) ga.onclick = async () => {
+    const objs = [];
+    for (let mm = m; mm <= 11; mm++) pendingFor(mm).forEach(f => objs.push(fixaObj(f, mm)));
+    if (!objs.length) return toast('Nada a gerar.');
+    if (!confirm(`Gerar ${objs.length} lançamento(s) de contas fixas de ${MESES[m]} a dezembro, como a pagar / a receber? Os valores são os previstos — dá para ajustar ao marcar como pago.`)) return;
+    ga.disabled = true; ga.innerHTML = '<div class="spinner"></div> Gerando…';
+    try { await addLancRows(y, objs); await loadLanc(y, true); toast(`${objs.length} lançamento(s) gerado(s) ✓`); }
+    catch(e){ fail(e); }
     renderSummary();
   };
 
