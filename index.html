@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.9</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.10</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -451,6 +451,9 @@ async function loadFixas(force=false){
       onde: ondeCanon(String(at(r,'Onde')).trim() || 'Conta'), val: numOr0(at(r,'Valor')), ativa: !/^n/.test(norm(at(r,'Ativa'))),
       ate: ate || null, ateInvalido: ate === undefined ? String(ateRaw) : '' };
   }).filter(f => f.desc);
+  // marca linhas repetidas (mesma descrição e mesmo "Onde", sem olhar acento/maiúscula)
+  const seen = {};
+  state.fixas.forEach((f, k) => { const key = normA(f.desc) + '|' + normA(f.onde); if (seen[key] != null) f.dupOf = seen[key]; else seen[key] = k; f.linha = k + 2; });
   state.fixasAt = Date.now();
   return state.fixas;
 }
@@ -459,6 +462,7 @@ const ondeCanon = o => normA(o) === 'conta' ? 'Conta' : (CONFIG.cards.find(c => 
 const ONDE_OK = o => normA(o) === 'conta' || CONFIG.cards.some(c => normA(c) === normA(o));
 // situação de uma conta fixa num mês: '' = vai gerar
 function fixaStatus(f, y, mm, items){
+  if (f.dupOf != null) return `repetida (igual à linha ${state.fixas[f.dupOf].linha} da aba)`;
   if (!f.ativa) return 'inativa';
   if (!f.val) return 'sem valor previsto';
   if (!ONDE_OK(f.onde)) return `"Onde" inválido (${f.onde})`;
