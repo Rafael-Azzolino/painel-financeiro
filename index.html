@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.5</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.6</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -798,6 +798,7 @@ async function renderSummaryNew(){
   const fixasPend = (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= mk))
     .filter(f => !mine.some(i => norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde)));
   const nAbertas = aPagarConta.length + faturasAbertas.length;
+  const fixasGeradas = all.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).length;
   let futPend = 0;
   for (let mm = m; mm <= 11; mm++) futPend += (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= ymKey(y, mm)))
     .filter(f => !all.some(i => i.y === y && i.m === mm && norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde))).length;
@@ -813,6 +814,9 @@ async function renderSummaryNew(){
       <p class="muted">${fixasPend.length ? `${fixasPend.length} conta(s) fixa(s) ainda não foram geradas em ${MESES[m]}: ${esc(fixasPend.slice(0,6).map(f => f.desc).join(', '))}${fixasPend.length > 6 ? '…' : ''}.` : `${MESES[m]} já está completo.`} De ${MESES[m]} a dezembro faltam ${futPend} lançamento(s).</p>
       ${fixasPend.length ? `<button class="btn block" id="btnGenFixas">Gerar contas fixas de ${MESES[m]}</button>` : ''}
       ${m < 11 ? `<button class="btn ghost block" id="btnGenAno" style="margin-top:8px">Gerar de ${MESES[m]} até dezembro</button>` : ''}</div>` : ''}
+    ${fixasGeradas ? `<div class="card"><h2>Desfazer contas fixas geradas</h2>
+      <p class="muted">Remove de ${lancSheetName(y)} os ${fixasGeradas} lançamento(s) de contas fixas <strong>ainda não pagos</strong> de ${MESES[m]} a dezembro. O que já foi marcado como pago fica. Use se a lista de Contas Fixas estava errada: corrija a aba Contas Fixas no Excel e gere de novo.</p>
+      <button class="btn ghost block" id="btnUndoFixas">Desfazer fixas geradas de ${MESES[m]} a dezembro</button></div>` : ''}
     <div class="card">
       <div class="cardhead"><h2>A pagar${nAbertas ? `<span class="pill">${nAbertas}</span>` : ''}</h2>
         ${aPagarConta.length > 1 ? `<button class="linkbtn" id="payAll">Marcar contas como pagas</button>` : ''}</div>
@@ -917,6 +921,27 @@ async function renderSummaryNew(){
     ga.disabled = true; ga.innerHTML = '<div class="spinner"></div> Gerando…';
     try { await addLancRows(y, objs); await loadLanc(y, true); toast(`${objs.length} lançamento(s) gerado(s) ✓`); }
     catch(e){ fail(e); }
+    renderSummary();
+  };
+
+  const uf = $('#btnUndoFixas');
+  if (uf) uf.onclick = async () => {
+    if (!confirm(`Remover ${fixasGeradas} lançamento(s) de contas fixas não pagos de ${MESES[m]} a dezembro?`)) return;
+    uf.disabled = true; uf.innerHTML = '<div class="spinner"></div> Removendo…';
+    try {
+      const d2 = await loadLanc(y, true);
+      const rows = d2.items.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).map(i => i.r).sort((a,b) => b - a);
+      // apaga de baixo para cima, juntando linhas seguidas num só bloco
+      const runs = [];
+      rows.forEach(r => { const last = runs[runs.length-1]; if (last && last.top === r + 1) last.top = r; else runs.push({ top: r, bottom: r }); });
+      const c1 = colStr(d2.c0), c2 = colStr(d2.c0 + d2.ncols - 1);
+      for (const run of runs){
+        uf.innerHTML = `<div class="spinner"></div> Removendo… (${runs.indexOf(run)+1}/${runs.length})`;
+        await graph(`${wsPath(d2.ws)}/range(address='${c1}${run.top}:${c2}${run.bottom}')/delete`, { method:'POST', body:{ shift: 'Up' } });
+      }
+      await loadLanc(y, true);
+      toast(`${rows.length} lançamento(s) removido(s) ✓`);
+    } catch(e){ fail(e); }
     renderSummary();
   };
 
@@ -1078,13 +1103,16 @@ async function deriveFromPrevYear(Y){
   const ctl = await loadSheet('controle', Y-1), crt = await loadSheet('cartoes', Y-1);
   const fixas = [], carry = [];
   const dec = ctl && ctl.months[11];
+  const nov = ctl && ctl.months[10];
+  const novDescs = new Set((nov ? nov.items : []).map(i => norm(cleanDesc(i.desc))));
   if (dec) dec.items.forEach(i => {
     if (!i.val || /^cart[ãa]o/i.test(i.desc) || !i.desc) return;
+    if (!novDescs.has(norm(cleanDesc(i.desc)))) return;      // só o que se repete (nov e dez)
     const desc = cleanDesc(i.desc);
     fixas.push({ desc, dia: parseInt(i.day, 10) || '', cat: guessCat(desc, i.val), onde: 'Conta', val: i.val, ate: '' });
   });
-  const cdec = crt && crt.months[11];
-  if (cdec) cdec.sections.forEach(sec => sec.items.forEach(i => {
+  const cdec = crt && crt.months[11], cnov = crt && crt.months[10];
+  if (cdec) cdec.sections.forEach((sec, si) => sec.items.forEach(i => {
     if (!i.val || !i.desc) return;
     const pm = i.parc.match(/^(\d+)\s*\/\s*(\d+)$/);
     if (pm){
@@ -1094,7 +1122,9 @@ async function deriveFromPrevYear(Y){
         carry.push({ desc: i.desc.trim(), cat: guessCat(i.desc, i.val), onde: sec.name, parc: `${j}/${n}`, y: Y + Math.floor(idx/12), m: idx % 12, val: i.val });
       }
     } else {
-      fixas.push({ desc: i.desc.trim(), dia: '', cat: guessCat(i.desc, i.val), onde: sec.name, val: i.val, ate: '' });
+      const prev = cnov && cnov.sections[si];
+      const recorrente = prev && prev.items.some(p => norm(p.desc) === norm(i.desc) && !/^\d+\s*\/\s*\d+$/.test(p.parc));
+      if (recorrente) fixas.push({ desc: i.desc.trim(), dia: '', cat: guessCat(i.desc, i.val), onde: sec.name, val: i.val, ate: '' });
     }
   }));
   let accFormula = 0;
