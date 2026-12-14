@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.6</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.7</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -241,6 +241,9 @@ async function graph(path, {method='GET', body} = {}, attempt=0){
     body: body ? JSON.stringify(body) : undefined
   });
   if (r.status === 401 && attempt === 0) return graph(path, {method, body}, 1);
+  if ((r.status === 404 || r.status === 409) && path.includes('/workbook/') && attempt < 3){
+    await new Promise(res => setTimeout(res, 1500 * (attempt + 1))); return graph(path, {method, body}, attempt + 2);
+  }
   if ((r.status === 429 || r.status >= 500) && attempt < 2){
     const wait = (Number(r.headers.get('Retry-After')) || 2) * 1000;
     await new Promise(res => setTimeout(res, wait)); return graph(path, {method, body}, attempt+1);
@@ -1204,7 +1207,8 @@ const FMT_SIGNED = '[Blue]_-"R$"\\ * #,##0.00_-;[Red]\\-"R$"\\ * #,##0.00_-;_-"R
 const FMT_RED_INT = '[Red]#,##0;[Red]-#,##0;"-"';
 const C_BLUE = '#1D4ED8', C_RED = '#B42318', C_AMBER = '#B54708', C_NAVY = '#14213D', C_SOFT = '#E8EEFC';
 const RESUMO_ACC_COL = () => colStr(2 + 6 + CONFIG.cards.length);   // coluna do Acumulado
-async function buildResumo(Y, accFormula){
+async function buildResumo(Y, accFormula, progress = () => {}){
+  progress(`Criando a aba Resumo ${Y}…`);
   const { ws } = await addSheet(`Resumo ${Y}`);
   const T = `Lanc${Y}`, V = `${T}[Valor]`, M = `${T}[Mês]`, O = `${T}[Onde]`, P = `${T}[Pago]`, C = `${T}[Categoria]`;
   const nCards = CONFIG.cards.length;
@@ -1233,6 +1237,7 @@ async function buildResumo(Y, accFormula){
   const tot = ['Total do ano'];
   for (let k = 1; k < nc; k++) tot.push(k === iAcc ? `=${colL(iAcc)}19` : `=SUM(${colL(k)}8:${colL(k)}19)`);
   rowsF.push(tot);
+  progress('Escrevendo as fórmulas dos meses…');
   await putRange(ws, `B7:${lastC}20`, { formulas: rowsF });
 
   // formatos de número (as cores de saldo/acumulado vêm do próprio formato: azul se positivo, vermelho se negativo)
@@ -1242,6 +1247,7 @@ async function buildResumo(Y, accFormula){
   await putRange(ws, `${colL(iRec)}8:${lastC}20`, { numberFormat: grid(13, nc - iRec, FMT_SIGNED) });
   await putRange(ws, 'D5', { numberFormat: [[FMT_SIGNED]] });
 
+  progress('Aplicando as cores…');
   // cabeçalhos coloridos por grupo
   await styleRange(ws, `B7:${lastC}7`, { color: '#FFFFFF', bold: true, wrap: true, align: 'Center' });
   await styleRange(ws, 'B7', { fill: C_NAVY });
@@ -1289,12 +1295,13 @@ async function rebuildResumo(Y, progress){
     progress(`Removendo o Resumo ${Y} antigo…`);
     await graph(wsPath(old), { method:'DELETE' });
     state.sheets = state.sheets.filter(s => s !== old);
-  } else {
+  }
+  if (!acc){   // aba nova ou que ficou em branco: busca o saldo inicial no ano anterior
     progress('Buscando o saldo inicial…');
     try { acc = (await deriveFromPrevYear(Y)).accFormula || 0; } catch(_){}
   }
   progress(`Criando o novo Resumo ${Y}…`);
-  const ws = await buildResumo(Y, acc);
+  const ws = await buildResumo(Y, acc, progress);
   await graph(wsPath(ws), { method:'PATCH', body:{ position: 0 } });
   await refreshSheets();
   state.cache = {};
@@ -1389,8 +1396,17 @@ function showSettings(){
     if (!confirm(`Recriar a aba Resumo ${Y} com o layout novo (cores e Acumulado no fim)? Os lançamentos não são alterados.`)) return;
     const box = b.parentElement;
     const progress = msg => { b.disabled = true; b.innerHTML = `<div class="spinner"></div> ${esc(msg)}`; };
-    try { await rebuildResumo(Y, progress); toast(`Resumo ${Y} atualizado ✓`); showSettings(); }
-    catch(e){ if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.'); toast('Não consegui atualizar: ' + e.message, true); showSettings(); }
+    let step = '';
+    const progress2 = msg => { step = msg; progress(msg); };
+    try { await rebuildResumo(Y, progress2); toast(`Resumo ${Y} atualizado ✓`); showSettings(); }
+    catch(e){
+      if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.');
+      await refreshSheets().catch(()=>{});
+      showSettings();
+      const box = document.createElement('div'); box.className = 'err-box';
+      box.innerHTML = `<strong>Não consegui atualizar o Resumo ${Y}.</strong><br>Parou em: ${esc(step)}<br>Erro: ${esc(e.message)}<br><br>Tocando de novo no botão, o painel refaz a aba do zero.`;
+      app.querySelector('.card').prepend(box);
+    }
   });
   $('#sFile').onclick = () => { $('#btnSettings').classList.remove('hidden'); showFilePicker(); };
   $('#sBack').onclick = () => renderMain();
