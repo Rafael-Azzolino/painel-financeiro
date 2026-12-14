@@ -108,7 +108,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.8</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.9</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -417,19 +417,55 @@ async function loadLanc(y, force=false){
   state.cache[key] = d; return d;
 }
 
+function parseAte(v){
+  const d = serialToDate(v); if (d) return d;
+  const t = norm(v); if (!t) return null;
+  let m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/); if (m){ let y = +m[3]; if (y < 100) y += 2000; return new Date(y, +m[2]-1, 1); }
+  m = t.match(/^(\d{1,2})\/(\d{2,4})$/); if (m){ let y = +m[2]; if (y < 100) y += 2000; return new Date(y, +m[1]-1, 1); }
+  m = t.match(/^([a-zç]{3})[a-zç]*[\/\s\-de]*(\d{2,4})$/); if (m){ const k = MES3.indexOf(m[1]); let y = +m[2]; if (y < 100) y += 2000; if (k >= 0) return new Date(y, k, 1); }
+  return undefined;                                   // texto que não deu para entender
+}
 async function loadFixas(force=false){
-  if (state.fixas && !force) return state.fixas;
-  try {
-    const rg = await graph(`${wb()}/tables/Fixas/range?$select=values`);
-    const H = rg.values[0].map(norm);
-    const g = n => H.findIndex(h => h === norm(n) || h.startsWith(norm(n)));
-    const at = (r, n) => g(n) >= 0 ? r[g(n)] : '';
-    state.fixas = rg.values.slice(1).map(r => ({
-      desc: String(at(r,'Descrição')).trim(), dia: parseInt(at(r,'Dia'), 10) || null, cat: String(at(r,'Categoria')).trim(),
-      onde: String(at(r,'Onde')).trim() || 'Conta', val: numOr0(at(r,'Valor')), ativa: !/^n/.test(norm(at(r,'Ativa'))),
-      ate: serialToDate(at(r,'Até')) })).filter(f => f.desc && f.val);
-  } catch(e){ state.fixas = []; }
+  if (state.fixas && !force && Date.now() - (state.fixasAt || 0) < 20000) return state.fixas;
+  state.fixasErr = '';
+  let values = null;
+  try { values = (await graph(`${wb()}/tables/Fixas/range?$select=values`)).values; }
+  catch(e){
+    // a tabela pode ter sido renomeada: usa a primeira tabela da aba Contas Fixas, ou a área usada da aba
+    const ws = sheetByName('Contas Fixas');
+    if (ws){
+      try {
+        const ts = await graph(`${wsPath(ws)}/tables?$select=id,name`);
+        if (ts.value && ts.value.length) values = (await graph(`${wb()}/tables/${encodeURIComponent(ts.value[0].id)}/range?$select=values`)).values;
+        else values = (await graph(`${wsPath(ws)}/usedRange(valuesOnly=true)?$select=values`)).values;
+      } catch(e2){ state.fixasErr = e2.message; }
+    } else state.fixasErr = 'A aba "Contas Fixas" não foi encontrada.';
+  }
+  if (!values){ state.fixas = []; state.fixasAt = Date.now(); return state.fixas; }
+  const H = values[0].map(norm);
+  const g = n => H.findIndex(h => h === norm(n) || h.startsWith(norm(n)));
+  const at = (r, n) => g(n) >= 0 ? r[g(n)] : '';
+  state.fixas = values.slice(1).map(r => {
+    const ateRaw = at(r,'Até'), ate = parseAte(ateRaw);
+    return { desc: String(at(r,'Descrição')).trim(), dia: parseInt(at(r,'Dia'), 10) || null, cat: String(at(r,'Categoria')).trim(),
+      onde: ondeCanon(String(at(r,'Onde')).trim() || 'Conta'), val: numOr0(at(r,'Valor')), ativa: !/^n/.test(norm(at(r,'Ativa'))),
+      ate: ate || null, ateInvalido: ate === undefined ? String(ateRaw) : '' };
+  }).filter(f => f.desc);
+  state.fixasAt = Date.now();
   return state.fixas;
+}
+const normA = s => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const ondeCanon = o => normA(o) === 'conta' ? 'Conta' : (CONFIG.cards.find(c => normA(c) === normA(o)) || String(o).trim());
+const ONDE_OK = o => normA(o) === 'conta' || CONFIG.cards.some(c => normA(c) === normA(o));
+// situação de uma conta fixa num mês: '' = vai gerar
+function fixaStatus(f, y, mm, items){
+  if (!f.ativa) return 'inativa';
+  if (!f.val) return 'sem valor previsto';
+  if (!ONDE_OK(f.onde)) return `"Onde" inválido (${f.onde})`;
+  if (f.ateInvalido) return `"Até" não reconhecido (${f.ateInvalido})`;
+  if (f.ate && ymKey(f.ate.getFullYear(), f.ate.getMonth()) < ymKey(y, mm)) return `terminou em ${MES3[f.ate.getMonth()]}/${String(f.ate.getFullYear()).slice(2)}`;
+  if (items.some(i => i.y === y && i.m === mm && normA(i.desc) === normA(f.desc) && normA(i.onde) === normA(f.onde))) return 'já gerada';
+  return '';
 }
 
 function lancRow(d, o){
@@ -798,13 +834,11 @@ async function renderSummaryNew(){
   const byCat = {}; saidas.forEach(i => { const k = i.cat || 'Sem categoria'; byCat[k] = (byCat[k]||0) - i.val; });
   const cats = Object.entries(byCat).sort((a,b)=>b[1]-a[1]); const maxCat = cats.length ? cats[0][1] : 0;
   const mk = ymKey(y, m);
-  const fixasPend = (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= mk))
-    .filter(f => !mine.some(i => norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde)));
+  const fixasPend = (state.fixas || []).filter(f => fixaStatus(f, y, m, all) === '');
   const nAbertas = aPagarConta.length + faturasAbertas.length;
   const fixasGeradas = all.filter(i => i.origem === 'Fixa' && !i.paid && i.y === y && i.m >= m).length;
   let futPend = 0;
-  for (let mm = m; mm <= 11; mm++) futPend += (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= ymKey(y, mm)))
-    .filter(f => !all.some(i => i.y === y && i.m === mm && norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde))).length;
+  for (let mm = m; mm <= 11; mm++) futPend += (state.fixas || []).filter(f => fixaStatus(f, y, mm, all) === '').length;
 
   view.innerHTML = monthNav(y, m) + `
     <div class="tiles">
@@ -813,7 +847,16 @@ async function renderSummaryNew(){
       <div class="tile"><div class="k">Falta pagar</div><div class="v" style="color:${faltaPagar>0?'var(--bad)':'var(--good)'}">${fmtBRL(faltaPagar)}</div><div class="d">${nAbertas ? nAbertas + ' em aberto' : 'tudo pago'}</div></div>
       <div class="tile"><div class="k">Saldo do mês</div><div class="v" style="color:${saldoMes>=0?'var(--good)':'var(--bad)'}">${fmtBRL(saldoMes)}</div><div class="d">acumulado: ${fmtBRL(acumulado)}</div></div>
     </div>
-    ${futPend ? `<div class="card"><h2>Contas fixas</h2>
+    ${(state.fixas && state.fixas.length) || state.fixasErr ? `<div class="card"><h2>Contas fixas</h2>
+      ${state.fixasErr ? `<div class="err-box">Não consegui ler a aba Contas Fixas: ${esc(state.fixasErr)}</div>` : ''}
+      ${futPend ? '' : `<p class="muted">Nada a gerar de ${MESES[m]} a dezembro.</p>`}
+      <details style="margin-bottom:10px"><summary class="muted" style="cursor:pointer">Ver como cada conta fixa foi lida (${(state.fixas||[]).length})</summary>
+        <ul class="list">${(state.fixas||[]).map(f => { const st = fixaStatus(f, y, m, all); return `<li><div class="grow"><div class="ellipsis">${esc(f.desc)}</div>
+          <div class="muted">${esc(f.onde)} · ${esc(f.cat || 'sem categoria')}${f.ate ? ' · até ' + MES3[f.ate.getMonth()] + '/' + String(f.ate.getFullYear()).slice(2) : ''}</div></div>
+          <div style="text-align:right"><div class="num">${fmtBRL(f.val)}</div><div class="muted" style="color:${st === '' ? 'var(--good)' : st === 'já gerada' ? 'var(--muted)' : 'var(--bad)'}">${st === '' ? 'vai gerar em ' + MES3[m] : esc(st)}</div></div></li>`; }).join('')}</ul>
+      </details>
+    </div>` : ''}
+    ${futPend ? `<div class="card"><h2>Gerar contas fixas</h2>
       <p class="muted">${fixasPend.length ? `${fixasPend.length} conta(s) fixa(s) ainda não foram geradas em ${MESES[m]}: ${esc(fixasPend.slice(0,6).map(f => f.desc).join(', '))}${fixasPend.length > 6 ? '…' : ''}.` : `${MESES[m]} já está completo.`} De ${MESES[m]} a dezembro faltam ${futPend} lançamento(s).</p>
       ${fixasPend.length ? `<button class="btn block" id="btnGenFixas">Gerar contas fixas de ${MESES[m]}</button>` : ''}
       ${m < 11 ? `<button class="btn ghost block" id="btnGenAno" style="margin-top:8px">Gerar de ${MESES[m]} até dezembro</button>` : ''}</div>` : ''}
@@ -910,13 +953,13 @@ async function renderSummaryNew(){
   };
 
   // fixas que ainda faltam num mês (respeita Ativa e Até; não duplica o que já existe no mês)
-  const pendingFor = mm => (state.fixas || []).filter(f => f.ativa && (!f.ate || ymKey(f.ate.getFullYear(), f.ate.getMonth()) >= ymKey(y, mm)))
-    .filter(f => !all.some(i => i.y === y && i.m === mm && norm(i.desc) === norm(f.desc) && norm(i.onde) === norm(f.onde)));
+  const pendingFor = mm => (state.fixas || []).filter(f => fixaStatus(f, y, mm, all) === '');
   const fixaObj = (f, mm) => norm(f.onde) === 'conta'
     ? { data: ymSerial(y, mm, Math.min(f.dia || 1, daysIn(y, mm))), desc: f.desc, cat: f.cat, onde: 'Conta', val: f.val, pago: 'Não', origem: 'Fixa' }
     : { data: '', desc: f.desc, cat: f.cat, onde: f.onde, parc: '', fatura: ymSerial(y, mm), val: f.val, pago: 'Não', origem: 'Fixa' };
   const ga = $('#btnGenAno');
   if (ga) ga.onclick = async () => {
+    await loadFixas(true);
     const objs = [];
     for (let mm = m; mm <= 11; mm++) pendingFor(mm).forEach(f => objs.push(fixaObj(f, mm)));
     if (!objs.length) return toast('Nada a gerar.');
@@ -965,7 +1008,8 @@ async function renderSummaryNew(){
   if (gf) gf.onclick = async () => {
     gf.disabled = true; gf.innerHTML = '<div class="spinner"></div> Gerando…';
     try {
-      const objs = fixasPend.map(f => norm(f.onde) === 'conta'
+      await loadFixas(true);
+      const objs = (state.fixas || []).filter(f => fixaStatus(f, y, m, all) === '').map(f => norm(f.onde) === 'conta'
         ? { data: ymSerial(y, m, Math.min(f.dia || 1, daysIn(y, m))), desc: f.desc, cat: f.cat, onde: 'Conta', val: f.val, pago: 'Não', origem: 'Fixa' }
         : { data: '', desc: f.desc, cat: f.cat, onde: f.onde, parc: '', fatura: ymSerial(y, m), val: f.val, pago: 'Não', origem: 'Fixa' });
       await addLancRows(y, objs);
