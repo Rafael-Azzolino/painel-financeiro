@@ -109,7 +109,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.12</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.13</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -867,6 +867,9 @@ async function renderSummaryNew(){
   for (let mm = m; mm <= 11; mm++) futPend += (state.fixas || []).filter(f => fixaStatus(f, y, mm, all) === '').length;
 
   view.innerHTML = monthNav(y, m) + `
+    <div class="card" style="border-color:var(--accent)"><h2>${y} ainda está no modelo antigo</h2>
+      <p>Aqui as contas fixas são copiadas para ${lancSheetName(y)}. Por isso uma conta tirada da aba Contas Fixas (ex.: Enel, Água) continua aparecendo. No modelo novo, o painel e o Resumo leem as contas fixas direto da planilha.</p>
+      <button class="btn block" id="btnGoMig">Mudar ${y} para o novo modelo</button></div>
     <div class="tiles">
       <div class="tile"><div class="k">Receitas</div><div class="v">${fmtBRL(receitas)}</div></div>
       <div class="tile"><div class="k">Saídas</div><div class="v">${fmtBRL(totalSaidas)}</div><div class="d">conta + faturas</div></div>
@@ -914,7 +917,8 @@ async function renderSummaryNew(){
     <button class="btn ghost block" id="btnReload">Atualizar dados da planilha</button>`;
 
   bindMonthNav(y, m);
-  $('#btnReload').onclick = () => { state.cache = {}; state.fixas = null; renderSummary(); };
+  $('#btnGoMig').onclick = () => showMigrate(y);
+  $('#btnReload').onclick = async () => { state.cache = {}; state.fixas = null; await refreshSheets().catch(()=>{}); renderSummary(); };
   const t = $('#toggleAll'); if (t) t.onclick = () => { state.showAll = !state.showAll; renderSummary(); };
   const fail = e => { if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.'); toast(e.message, true); };
 
@@ -1635,7 +1639,8 @@ async function renderSummaryV3(){
   const view = $('#view');
   if (!state.cache['L'+y] || !state.cache['F'+y]) view.innerHTML = `<div class="center"><div class="spinner"></div>Lendo ${MESES[m]}/${y}…</div>`;
   let d, fx;
-  try { [d, fx] = await Promise.all([loadLanc(y), loadFixY(y)]); } catch(e){ return showError(e); }
+  const fresh = Date.now() - (state.v3At || 0) > 30000;   // relê a planilha a cada 30s de uso
+  try { [d, fx] = await Promise.all([loadLanc(y, fresh), loadFixY(y, fresh)]); state.v3At = fresh ? Date.now() : state.v3At; } catch(e){ return showError(e); }
   const monthTotal = mm => d.items.filter(i => i.y === y && i.m === mm).reduce((s,i)=>s+i.val,0)
                         + fx.items.filter(f => fixActive(f, y, mm)).reduce((s,f)=>s+f.val,0);
   const lm = d.items.filter(i => i.y === y && i.m === m);
@@ -1703,7 +1708,7 @@ async function renderSummaryV3(){
     <button class="btn ghost block" id="btnReload">Atualizar dados da planilha</button>`;
 
   bindMonthNav(y, m);
-  $('#btnReload').onclick = () => { state.cache = {}; state.fixas = null; renderSummary(); };
+  $('#btnReload').onclick = async () => { state.cache = {}; state.fixas = null; await refreshSheets().catch(()=>{}); renderSummary(); toast('Dados relidos da planilha ✓'); };
   const t = $('#toggleAll'); if (t) t.onclick = () => { state.showAll = !state.showAll; renderSummary(); };
   const fail = e => { if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.'); toast(e.message, true); };
 
