@@ -52,7 +52,8 @@
     border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-height:46px}
   input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
   input.money{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+  .grid2 > *{min-width:0}
   .chips{display:flex;flex-wrap:wrap;gap:6px}
   .chip{border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
     border-radius:999px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
@@ -108,7 +109,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.11</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.12</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -125,6 +126,8 @@ const CONFIG = {
   // Nomes dos cartões, na ordem em que os blocos aparecem na aba "Cartões AAAA" (de cima para baixo)
   cards: ['Cartão Ju', 'Cartão Rafa'],
   defaultCategory: 'Compras/Serviços',
+  cardClosingDay: 13,   // compra até este dia entra na fatura do mês; depois, na do mês seguinte
+  cardDueDay: 20,
   siteUrl: 'https://rafael-azzolino.github.io/painel-financeiro/'
 };
 const REDIRECT_URI = location.origin + location.pathname.replace(/index\.html$/i, '').replace(/([^/])$/, '$1/');
@@ -178,6 +181,8 @@ const numOr0 = v => { const n = parseNum(v); return isNaN(n) ? 0 : n; };
 const pad2 = n => String(n).padStart(2,'0');
 const todayISO = () => { const d=new Date(); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
 const thisMonthISO = () => { const d=new Date(); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}`; };
+// fatura em que cai uma compra feita na data ISO informada (fechamento no dia CONFIG.cardClosingDay)
+const faturaFor = iso => { const [y, m, d] = iso.split('-').map(Number); let fy = y, fm = m; if (d > CONFIG.cardClosingDay){ fm++; if (fm > 12){ fm = 1; fy++; } } return `${fy}-${pad2(fm)}`; };
 
 /* Endereços de célula */
 function colNum(s){ let n=0; for (const ch of s.toUpperCase()) n = n*26 + ch.charCodeAt(0) - 64; return n; }
@@ -537,7 +542,7 @@ function renderMain(){
 
 const formTargetYear = keep => {
   if (state.dest === 'conta') return Number(String(keep.data || todayISO()).slice(0,4));
-  return Number(String(keep.fatura || thisMonthISO()).slice(0,4));
+  return Number(String(keep.fatura || faturaFor(keep.compra || todayISO())).slice(0,4));
 };
 
 function renderForm(keep = {}){
@@ -560,8 +565,12 @@ function renderForm(keep = {}){
       <div class="f"><span>Categoria</span><div class="chips" id="fCat">${cats.map(c => `<button type="button" class="chip ${c===cat?'on':''}" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
       ${isCard ? `
         <div class="grid2">
-          <label class="f"><span>Fatura de</span><input type="month" id="fFatura" value="${keep.fatura || thisMonthISO()}"></label>
-          <label class="f"><span>Parcelas</span><select id="fParc">${Array.from({length:24},(_,i)=>`<option value="${i+1}" ${String(i+1)===String(keep.parc||1)?'selected':''}>${i===0?'À vista':(i+1)+'x'}</option>`).join('')}</select></label>
+          <label class="f"><span>Data da compra</span><input type="date" id="fCompra" value="${keep.compra || todayISO()}"></label>
+          <label class="f"><span>Fatura de</span><input type="month" id="fFatura" value="${keep.fatura || faturaFor(keep.compra || todayISO())}"></label>
+        </div>
+        <p class="muted" id="fatHint" style="margin:-6px 0 12px">Fecha dia ${CONFIG.cardClosingDay} e vence dia ${CONFIG.cardDueDay}: compra até dia ${CONFIG.cardClosingDay} cai na fatura do mês; a partir do dia ${CONFIG.cardClosingDay + 1}, na do mês seguinte.</p>
+        <div class="grid2">
+          <label class="f" style="grid-column:1 / -1"><span>Parcelas</span><select id="fParc">${Array.from({length:24},(_,i)=>`<option value="${i+1}" ${String(i+1)===String(keep.parc||1)?'selected':''}>${i===0?'À vista':(i+1)+'x'}</option>`).join('')}</select></label>
         </div>
         <div class="f hidden" id="wrapModo"><span>O valor digitado é</span><div class="chips" id="fModo">
           <button type="button" class="chip on" data-v="total">o total da compra</button>
@@ -573,7 +582,7 @@ function renderForm(keep = {}){
     </form>`;
 
   const snapshot = () => ({ cat: currentCat(), valor: $('#fValor').value, desc: $('#fDesc').value,
-    data: $('#fData') && $('#fData').value, fatura: $('#fFatura') && $('#fFatura').value, parc: $('#fParc') && $('#fParc').value });
+    data: $('#fData') && $('#fData').value, fatura: $('#fFatura') && $('#fFatura').value, compra: $('#fCompra') && $('#fCompra').value, parc: $('#fParc') && $('#fParc').value });
   document.querySelectorAll('[data-dest]').forEach(b => b.onclick = () => {
     const k = snapshot();
     state.dest = b.dataset.dest === 'conta' ? 'conta' : +b.dataset.dest; store.set('dest', state.dest);
@@ -586,6 +595,8 @@ function renderForm(keep = {}){
   const yearWatch = () => { const k = snapshot(); if (hasLanc(formTargetYear(k)) !== state.formNew) renderForm(k); else updatePreview(); };
   ['fValor','fDesc','fParc','fEstorno'].forEach(id => { const el = document.getElementById(id); if (el){ el.oninput = updatePreview; el.onchange = updatePreview; } });
   ['fData','fFatura'].forEach(id => { const el = document.getElementById(id); if (el){ el.onchange = yearWatch; el.oninput = yearWatch; } });
+  const fc = $('#fCompra');
+  if (fc){ const upd = () => { if (fc.value) $('#fFatura').value = faturaFor(fc.value); yearWatch(); }; fc.onchange = upd; fc.oninput = upd; }
   if (!matchMedia('(pointer:coarse)').matches) $('#fValor').focus();
   $('#form').onsubmit = submitEntry;
   updatePreview();
@@ -642,7 +653,8 @@ async function buildPlan(load){
     const label = `${MES3[m]}/${String(y).slice(2)}`;
     const parc = n > 1 ? `${k+1}/${n}` : '';
     if (hasLanc(y)){
-      rows.push({ lanc: true, y, amount: val, label, obj: { data: todaySerial(), desc, cat, onde: card, parc, fatura: ymSerial(y, m), val, pago: 'Não', origem: 'Painel' } });
+      const ci = ($('#fCompra') && $('#fCompra').value) || todayISO(); const [cy, cm, cd] = ci.split('-').map(Number);
+      rows.push({ lanc: true, y, amount: val, label, obj: { data: ymSerial(cy, cm-1, cd), desc, cat, onde: card, parc, fatura: ymSerial(y, m), val, pago: 'Não', origem: 'Painel' } });
       continue;
     }
     if (!sheetFor('cartoes', y)){ missing.push(label); continue; }
@@ -676,7 +688,7 @@ async function submitEntry(ev){
   const btn = $('#btnSave');
   const reset = () => { btn.disabled = false; btn.textContent = 'Lançar na planilha'; };
   btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Gravando…';
-  const keep = { cat: currentCat(), data: $('#fData') && $('#fData').value, fatura: $('#fFatura') && $('#fFatura').value };
+  const keep = { cat: currentCat(), data: $('#fData') && $('#fData').value, fatura: $('#fFatura') && $('#fFatura').value, compra: $('#fCompra') && $('#fCompra').value };
   try {
     let plan = await buildPlan(true);
     if (plan.error){ toast(plan.error, true); return reset(); }
