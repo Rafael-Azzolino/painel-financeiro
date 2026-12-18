@@ -74,6 +74,18 @@
   .tile .k{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
   .tile .v{font-size:22px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
   .tile .d{font-size:12px;color:var(--muted);margin-top:2px}
+  .hero{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px 20px 18px;margin-bottom:12px}
+  .hero .k{font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+  .hero .hv{font-size:40px;font-weight:800;line-height:1.1;margin:6px 0 8px;font-variant-numeric:tabular-nums}
+  .hero .how{font-size:14px;color:var(--ink-2)}
+  .hero .how b{font-variant-numeric:tabular-nums}
+  .accbars{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;height:130px;margin-top:6px}
+  .accbars .col{display:flex;flex-direction:column;align-items:center;height:100%;cursor:pointer;background:none;border:0;padding:0;font:inherit}
+  .accbars .b{width:100%;max-width:26px;border-radius:4px 4px 0 0;min-height:2px}
+  .accbars .lbl{font-size:11px;color:var(--muted);margin-top:4px}
+  .accbars .cur .lbl{color:var(--ink);font-weight:700}
+  .accbars .cur .b{outline:2px solid var(--ink);outline-offset:1px}
+  .accwrap{position:relative}
   .monthnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
   .monthnav strong{font-size:17px;text-transform:capitalize}
   .monthnav button{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);
@@ -109,7 +121,7 @@
 </head>
 <body>
 <header>
-  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.13</span></h1>
+  <h1>Controle Financeiro <span style="font-size:11px;font-weight:500;opacity:.65">v2027.14</span></h1>
   <span class="who" id="who"></span>
   <button id="btnEye" title="Ocultar valores" aria-label="Ocultar valores" style="display:flex;align-items:center"></button>
   <button id="btnSettings" class="hidden" title="Configurações">⚙︎</button>
@@ -1654,7 +1666,9 @@ async function renderSummaryV3(){
     .filter(x => x.li.length || x.fi.length);
   const totalSaidas = fixasSaida + avulsos + cards.reduce((s,x) => s - Math.min(0, x.total), 0);
   const saldoMes = monthTotal(m);
-  let acumulado = d.saldoIni; for (let k = 0; k <= m; k++) acumulado += monthTotal(k);
+  const accArr = []; { let a = d.saldoIni; for (let k = 0; k < 12; k++){ a += monthTotal(k); accArr.push(a); } }
+  const acumulado = accArr[m];
+  const accAnterior = m === 0 ? d.saldoIni : accArr[m - 1];
   const fixPagar = fm.filter(f => isConta(f.onde) && f.val < 0 && !f.paid[m]).sort((a,b) => (a.dia||99)-(b.dia||99));
   const fixReceber = fm.filter(f => isConta(f.onde) && f.val > 0 && !f.paid[m]).sort((a,b) => (a.dia||99)-(b.dia||99));
   const lancPagar = lm.filter(i => isConta(i.onde) && i.val < 0 && !i.paid);
@@ -1672,12 +1686,35 @@ async function renderSummaryV3(){
     <div class="grow"><div class="ellipsis">Fatura ${esc(x.c)}</div><div class="muted">${x.li.length} compra(s) avulsa(s) + ${x.fi.length} fixa(s)/parcelada(s)${x.paid ? ' · paga' : ''}</div></div>
     <div class="num">${fmtBRL(Math.abs(x.total))}</div></li>`;
 
+  const sign = v => v >= 0 ? '+' : '−';
+  const maxAbs = Math.max(1, ...accArr.map(Math.abs));
+  const hasNeg = accArr.some(v => v < 0), hasPos = accArr.some(v => v >= 0);
   view.innerHTML = monthNav(y, m) + `
+    <div class="hero">
+      <div class="k">Saldo acumulado ao fim de ${MESES[m]}</div>
+      <div class="hv" style="color:${acumulado >= 0 ? 'var(--good)' : 'var(--bad)'}">${fmtBRL(acumulado)}</div>
+      <div class="how">${m === 0 ? `Saldo que veio de ${y-1}` : `${MESES[m-1][0].toUpperCase() + MESES[m-1].slice(1)} terminou em`} <b style="color:${accAnterior >= 0 ? 'var(--good)' : 'var(--bad)'}">${fmtBRL(accAnterior)}</b>
+        &nbsp;${sign(saldoMes)}&nbsp; resultado de ${MESES[m]} <b style="color:${saldoMes >= 0 ? 'var(--good)' : 'var(--bad)'}">${fmtBRL(Math.abs(saldoMes))}</b></div>
+      <div class="muted" style="margin-top:6px">Já considera todas as receitas e contas previstas do mês (pagas ou não).</div>
+    </div>
     <div class="tiles">
       <div class="tile"><div class="k">Receitas</div><div class="v">${fmtBRL(receitas)}</div></div>
       <div class="tile"><div class="k">Saídas</div><div class="v">${fmtBRL(totalSaidas)}</div><div class="d">fixas + avulsos + faturas</div></div>
       <div class="tile"><div class="k">Falta pagar</div><div class="v" style="color:${faltaPagar>0?'var(--bad)':'var(--good)'}">${fmtBRL(faltaPagar)}</div><div class="d">${nAbertas ? nAbertas + ' em aberto' : 'tudo pago'}</div></div>
-      <div class="tile"><div class="k">Saldo do mês</div><div class="v" style="color:${saldoMes>=0?'var(--good)':'var(--bad)'}">${fmtBRL(saldoMes)}</div><div class="d">acumulado: ${fmtBRL(acumulado)}</div></div>
+      <div class="tile"><div class="k">Saldo do mês</div><div class="v" style="color:${saldoMes>=0?'var(--good)':'var(--bad)'}">${fmtBRL(saldoMes)}</div><div class="d">só o que entra e sai em ${MESES[m]}</div></div>
+    </div>
+    <div class="card">
+      <div class="cardhead"><h2>Acumulado mês a mês</h2><span class="muted">toque num mês para abrir</span></div>
+      <div class="accwrap">
+        <div class="accbars">${accArr.map((v, k) => {
+          const posH = hasNeg ? (hasPos ? 60 : 0) : 100, negH = 100 - posH;   // % da altura para cada lado do zero
+          const h = Math.max(2, Math.abs(v) / maxAbs * 100);
+          return `<button class="col ${k === m ? 'cur' : ''}" data-acc="${k}" title="${MESES[k]}: ${fmtBRL(v)}" aria-label="${MESES[k]}: ${fmtBRL(v)}">
+            <div style="height:${posH}%;width:100%;display:flex;align-items:flex-end;justify-content:center;border-bottom:${hasNeg && hasPos ? '1px solid var(--line)' : '0'}">${v >= 0 ? `<div class="b" style="height:${h}%;background:var(--accent)"></div>` : ''}</div>
+            <div style="height:${negH}%;width:100%;display:flex;align-items:flex-start;justify-content:center">${v < 0 ? `<div class="b" style="height:${h}%;background:var(--bad);border-radius:0 0 4px 4px"></div>` : ''}</div>
+            <div class="lbl">${MES3[k]}</div></button>`; }).join('')}</div>
+      </div>
+      <p class="muted" style="margin-top:8px">Azul = sobra acumulada · vermelho = acumulado negativo. Fim do ano: <b style="color:${accArr[11] >= 0 ? 'var(--good)' : 'var(--bad)'}">${fmtBRL(accArr[11])}</b>${accArr.some(v => v < 0) ? ` · primeiro mês no vermelho: <b style="color:var(--bad)">${MESES[accArr.findIndex(v => v < 0)]}</b>` : ''}</p>
     </div>
     <div class="card">
       <h2>A pagar${nAbertas ? `<span class="pill">${nAbertas}</span>` : ''}</h2>
@@ -1708,6 +1745,7 @@ async function renderSummaryV3(){
     <button class="btn ghost block" id="btnReload">Atualizar dados da planilha</button>`;
 
   bindMonthNav(y, m);
+  view.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => { state.month = { y, m: +b.dataset.acc }; state.showAll = false; renderSummary(); });
   $('#btnReload').onclick = async () => { state.cache = {}; state.fixas = null; await refreshSheets().catch(()=>{}); renderSummary(); toast('Dados relidos da planilha ✓'); };
   const t = $('#toggleAll'); if (t) t.onclick = () => { state.showAll = !state.showAll; renderSummary(); };
   const fail = e => { if (e.message === 'LOGIN') return showLogin('Sua sessão expirou. Entre de novo.'); toast(e.message, true); };
